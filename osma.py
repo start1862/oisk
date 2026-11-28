@@ -218,11 +218,11 @@ class Asm:
         cur = tail
         for v in self._consts:
             self._consts[v] = self.base + cur
-            cur += 4
+            cur += 1
         # allocate slots
         for name in self._slots:
             self._slots[name] = self.base + cur
-            cur += 4
+            cur += 1
         # allocate globals
         for name in self.glob_order:
             size = self.globs[name]
@@ -248,7 +248,7 @@ class Asm:
         for i in range(len(aconst_vals)):
             if self._consts[('A', i)] is None:
                 self._consts[('A', i)] = self.base + cur
-                cur += 4
+                cur += 1
         total = cur
 
         def fix(x):

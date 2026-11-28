@@ -6,11 +6,11 @@ Builds oisk.iso from the ko build outputs (oisk_core.bin firmware +
 oisk_hd.bin boot disk), verifies:
   1. ISO 9660 structure is valid (PVD/BVD/Terminator, path tables,
      root and /OISK directory records, El Torito boot catalog)
-  2. every /OISK file's full content matches the corresponding region
-     of the OISC boot disk (cross-sector read)
+  2. every /OISK file's full content matches the corresponding
+     independent file (BOOT.BIN, KERNEL.BIN, ELFLDR.KO, INIT.ELF)
   3. the whole ko chain BOOTS from the ISO used as the DISK device:
-     core BIOS -> elfloader.ko kernel -> init.elf userland, all
-     8 serial tokens in order.
+     core BIOS -> kernel.bin -> elfloader.ko module (merged)
+     -> init.elf userland, all tokens in order.
 """
 import os
 import struct
@@ -23,13 +23,15 @@ import build_iso
 KO = '/opt/oisk/ko'
 OUT = os.path.join(KO, 'out')
 S = build_iso.SECTOR
-KO_LEN = 12 * 512        # 12 sectors * 512 B elfloader.ko on boot disk
 
 NEED = [
     'oisk: core boot',
-    'loading elfloader.ko from disk',
-    'ko loaded, jumping to elfloader',
-    'oisk: elfloader.ko',
+    'loading kernel.bin from disk',
+    'kernel loaded, jumping to kernel',
+    'oisk: kernel.bin (kernel)',
+    'kernel: loading module elfloader.ko',
+    'kernel: module loaded, kernel+module merged, jumping to module',
+    'oisk: elfloader.ko (module) loaded & merged',
     'init.elf: magic ok',
     'init.elf: PT_LOAD segments loaded, jumping to e_entry',
     'hello from user space via kernel puts!',
@@ -66,11 +68,15 @@ def read_iso(data, lba, size):
 def main():
     # ---- 1. build the ISO from current ko outputs ----
     core = open(os.path.join(OUT, 'oisk_core.bin'), 'rb').read()
+    kern = open(os.path.join(OUT, 'kernel.bin'), 'rb').read()
+    ko = open(os.path.join(OUT, 'elfloader.ko'), 'rb').read()
+    elf = open(os.path.join(OUT, 'init.elf'), 'rb').read()
     hd = open(os.path.join(OUT, 'oisk_hd.bin'), 'rb').read()
     iso = build_iso.build_iso(hd, [
         ('OISK/BOOT.BIN', core),
-        ('OISK/ELFLDR.KO', hd[:KO_LEN]),
-        ('OISK/INIT.ELF', hd[KO_LEN:]),
+        ('OISK/KERNEL.BIN', kern),
+        ('OISK/ELFLDR.KO', ko),
+        ('OISK/INIT.ELF', elf),
     ])
     assert len(hd) == build_iso.SYSTEM_AREA, 'boot disk size'
 
@@ -83,27 +89,30 @@ def main():
     assert term[:6] == b'\xffCD001'
     assert bvd[7:39].rstrip(b' ') == b'EL TORITO SPECIFICATION'
     assert iso[build_iso.LBA_CAT * S + 30:build_iso.LBA_CAT * S + 32] == b'\x55\xaa'
-    # root / OISK dirs
     root = walk(sect(21))
     names = [n for n, _, _, _ in root]
     assert b'\x00' in names and b'\x01' in names and b'OISK' in names
     oisk_lba = [r[1] for r in root if r[0] == b'OISK'][0]
     sub = walk(sect(oisk_lba))
-    want = {b'BOOT____.BIN;1', b'ELFLDR__.KO_;1', b'INIT____.ELF;1'}
+    want = {b'BOOT____.BIN;1', b'KERNEL__.BIN;1',
+            b'ELFLDR__.KO_;1', b'INIT____.ELF;1'}
     got = {n for n, _, _, _ in sub}
     assert want <= got, 'missing files: %r' % (want - got)
 
     # ---- 3. full content verify (cross-sector) ----
+    payloads = {}
     for nm, ext, size, flags in sub:
         if flags & 2 or size == 0:
             continue
         frag = read_iso(iso, ext, size)
         if nm.upper().startswith(b'BOOT'):
             assert frag == core, 'BOOT.BIN mismatch'
+        elif nm.upper().startswith(b'KERNEL'):
+            assert frag == kern, 'KERNEL.BIN mismatch'
         elif nm.upper().startswith(b'ELFLDR'):
-            assert frag == hd[:KO_LEN], 'ELFLDR.KO mismatch'
+            assert frag == ko, 'ELFLDR.KO mismatch'
         elif nm.upper().startswith(b'INIT'):
-            assert frag == hd[KO_LEN:KO_LEN + size], 'INIT.ELF mismatch'
+            assert frag == elf, 'INIT.ELF mismatch'
             assert frag[:4] == b'\x7fELF', 'init not ELF'
     print('ISO structure + content: OK')
 
@@ -111,7 +120,7 @@ def main():
     s = Sim()
     s.load_bin(os.path.join(OUT, 'oisk_core.bin'))
     s.load_disk_iso(iso)          # register ISO bytes as the disk
-    s.run(max_steps=4000000)
+    s.run(max_steps=8000000)
     out = bytes(s.out).decode(errors='replace')
     pos = 0
     for tok in NEED:

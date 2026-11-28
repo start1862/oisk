@@ -21,6 +21,7 @@ the raw .bin -- the ISO boots unchanged.  Meanwhile the region from ISO LBA
 same payloads as browsable files:
 
   /OISK/BOOT.BIN    core BIOS firmware image
+  /OISK/KERNEL.BIN  kernel.bin kernel image
   /OISK/ELFLDR.KO   elfloader.ko kernel module
   /OISK/INIT.ELF    userland ELF image
 
@@ -37,7 +38,7 @@ Layout (2048-byte LBAs)
   LBA 20       Path Table (M)
   LBA 21       Root directory extent
   LBA 22       El Torito boot catalog
-  LBA 23..     file extents (BOOT.BIN, ELFLDR.KO, INIT.ELF)
+  LBA 23..     file extents (BOOT.BIN, KERNEL.BIN, ELFLDR.KO, INIT.ELF)
   LBA ..       /OISK directory extent
 """
 import os
@@ -277,8 +278,9 @@ def validate(iso, expect_files):
     chk('boot catalog checksum 0',
         (sum(struct.unpack('<16H', cat[0:32])) & 0xFFFF) == 0)
     chk('boot entry 88', cat[32] == 0x88)
-    # System Area must be the boot disk verbatim
-    chk('SystemArea init.elf EF', iso[12 * 512:12 * 512 + 4] == b'\x7fELF')
+    # System Area must hold the boot disk verbatim; init.elf now sits at
+    # LBA28 (kernel@LBA0-11, module@LBA12-27, init@LBA28+)
+    chk('SystemArea init.elf EF', iso[28 * 512:28 * 512 + 4] == b'\x7fELF')
     chk('SystemArea non-empty', any(iso[0:SYSTEM_AREA]))
     # root dir
     root = parse_recs(blk(LBA_ROOT))
@@ -312,18 +314,19 @@ def main():
     out = os.path.join(here, 'out')
     hd = open(os.path.join(out, 'oisk_hd.bin'), 'rb').read()
     core = open(os.path.join(out, 'oisk_core.bin'), 'rb').read()
-    ko_len = 12 * 512
-    ko = hd[0:ko_len]
-    elf = hd[ko_len:]
+    kern = open(os.path.join(out, 'kernel.bin'), 'rb').read()
+    ko = open(os.path.join(out, 'elfloader.ko'), 'rb').read()
+    elf = open(os.path.join(out, 'init.elf'), 'rb').read()
 
     iso = build_iso(hd, [
         ('OISK/BOOT.BIN', core),
+        ('OISK/KERNEL.BIN', kern),
         ('OISK/ELFLDR.KO', ko),
         ('OISK/INIT.ELF', elf),
     ])
     path = os.path.join(out, 'oisk.iso')
     open(path, 'wb').write(iso)
-    ok = validate(iso, ['BOOT.BIN', 'ELFLDR.KO', 'INIT.ELF'])
+    ok = validate(iso, ['BOOT.BIN', 'KERNEL.BIN', 'ELFLDR.KO', 'INIT.ELF'])
     print('iso: %s (%d B, %d x %d B) %s'
           % (path, len(iso), len(iso) // SECTOR, SECTOR,
              'VALID' if ok else 'INVALID'))
