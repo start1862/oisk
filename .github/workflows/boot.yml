@@ -1,0 +1,24 @@
+name: boot
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  boot-chain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build images
+        run: |
+          python3 ko/build_ko.py
+          python3 ko/build_iso.py
+      - name: Full regression suite
+        run: bash tests/run_all.sh
+      - name: Four-stage boot chain (11/11 tokens)
+        run: python3 tests/ko_e2e_test.py
+      - name: ISO boot chain
+        run: python3 tests/iso_e2e_test.py

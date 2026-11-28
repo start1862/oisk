@@ -1,95 +1,158 @@
 # oisk
 
-**oisk 是 Linux 的一个移植分支** —— 把 Linux 内核移植到 SUBLEQ 单指令集机器上，作为一个独立的体系结构分支来维护。
+**A Linux architecture port branch that boots on a one-instruction machine.**
 
-名字里 `ois` 指单指令集（One Instruction Set），`k` 指 kernel。
+SUBLEQ has exactly one instruction:
 
-## 定位：这是一条 Linux 分支，不是指令集实验
-
-这里的核心工作不是「用单指令集写点程序」，而是**让 Linux 跑起来**：
-
-- 沿用 Linux 的内核分层与命名：`start_kernel` / `setup_arch` / `mm` / `lib`
-- 移植 Linux 头文件与基础库（见 `kernel_port/`），保持与上游一致的 GPL-2.0-only
-- 提供该分支的体系结构目录 `kernel/arch/oisc/`，角色等同于其他移植里的 `arch/arm`、`arch/riscv`
-- SUBLEQ 只是这个分支的目标 ISA，和 ARM、MIPS、RISC-V 处于同一层位置
-
-也就是说：**上游是 Linux，本仓库是它的一条新架构分支。**
-
-## 分支结构
-
-```
-kernel/arch/oisc/          体系结构相关代码（对应上游 arch/<arch>）
-  kernel/setup.c           setup_arch：上报内存、拉起早期串口
-  kernel/start_kernel.c    启动路径与横幅输出
-  mm/alloc.c               free-list 物理页分配器
-  lib/memcpy.c, delay.c    基础库
-  include/asm/             体系结构头文件
-
-kernel_port/               从 Linux 内核移植/改编的部分
-  include/linux/*.h        kernel.h / init.h / types.h / export.h / string.h / timex.h
-  include/asm/*.h          delay.h / param.h / processor.h
-  lib/delay.c              延迟实现
-  tests/                   移植部分的自测
-
-oscc.py                    C 子集编译器，产出该 ISA 的目标代码
-osma.py                    汇编器与符号表
-preproc.py                 C 预处理器
-sim.py                     模拟器（MMIO UART / 时钟 / 中断）
-oishw.py                   硬件视图定义
-
-ko/                        启动链组装
-  build_ko.py              产出 core BIOS + kernel.bin + elfloader.ko + init.elf
-  build_iso.py             打包为可启动 ISO 9660 镜像
-
-tests/                     回归测试套件（tests/run_all.sh 一键全跑）
+```text
+mem[b] -= mem[a]
+if (mem[b] <= 0) goto c
 ```
 
-> 注：体系结构目录沿用了历史命名 `oisc`，与项目名 `oisk` 并存；两者指的是同一条分支。
+No add. No move. No compare. No call. No return. Everything above is built out
+of that single line — including a kernel with modules, an ELF loader, and a
+syscall ABI.
 
-## 快速开始
+## Demo
+
+```
+$ python3 tests/ko_e2e_test.py
+
+--- serial output ---
+oisk: core boot
+loading kernel.bin from disk...
+kernel loaded, jumping to kernel
+oisk: kernel.bin (kernel)
+kernel: loading module elfloader.ko...
+kernel: module loaded, kernel+module merged, jumping to module
+oisk: elfloader.ko (module) loaded & merged
+init.elf: magic ok
+init.elf: PT_LOAD segments loaded, jumping to e_entry
+hello from user space via kernel puts!
+ko ABI: jump_dyn trampoline works.
+--- steps=4694 halted=True ---
+KO CHAIN OK: 11/11 tokens in order
+```
+
+Four independent files on disk, merged in memory at boot, ending in a userspace
+program making syscalls. 4694 instructions total. The whole boot disk is 32 KB.
+
+## What actually happens at boot
+
+Nothing here is a stub or a banner-only fake. Each stage loads the next from
+disk via MMIO, so every stage has to genuinely work or the chain dies.
+
+```text
+LBA 0..11    kernel.bin      12 sectors
+LBA 12..27   elfloader.ko     4 KB, a kernel module
+LBA 28..43   init.elf         1 KB, a word-addressed ELF
+```
+
+1. **core (BIOS)** — prints a banner, issues the disk MMIO command
+   (`CMD=14, DAT=buf, DAT=(1<<24)|(12<<16)|0`), copies 12 sectors to
+   `0x100000`, jumps there.
+2. **kernel.bin** — real kernel code: the ko ABI (services, exit, shared
+   trampoline) plus a module loader. Reads 16 sectors from LBA 12 into
+   `0x101000` so kernel and module become one merged image in RAM.
+3. **elfloader.ko** — a *kernel module*, not the kernel. Loads init.elf from
+   LBA 28, verifies `0x464c457f`, walks the program headers, copies `PT_LOAD`
+   segments word by word to `0x500000`, jumps to `e_entry`.
+4. **init.elf** — userspace. Calls kernel services through the ko ABI, gets
+   replies, exits.
+
+## The interesting part: syscalls without a `call` instruction
+
+There is no call stack instruction, no return instruction, no registers. A
+userspace→kernel call works by rewriting the kernel's own code at runtime:
+
+```text
+userspace writes the target into the shared trampoline's C field
+  subleq tplA, tplB, tplC     ; tplC is data that the CPU treats as code
+```
+
+The patch stub then fills `K_A0` (argument) and `K_RET` (return address, stored
+**negated**), points `tplC` at the kernel service, and jumps. The service
+returns by negating `K_RET` back into `tplC`. One shared cell serves every call
+site in both directions. It is self-modifying code used as a calling convention.
+
+Nested calls, module loading, and the ELF copy loop all use the same trick:
+patch a cell's operand field, then execute through it.
+
+## Self-hosted toolchain
+
+No C compiler, no linker, no binutils. The kernel and userspace are built by
+tools in this repo:
+
+| tool | role |
+|---|---|
+| `oscc.py` | C-subset compiler (preprocessor, structs, arrays, pointers, macros) |
+| `preproc.py` | C preprocessor |
+| `osma.py` | SUBLEQ assembler, symbol table, const pool, self-modifying trampolines |
+| `sim.py` | strict simulator: MMIO UART, clock, GPU/disk command channel |
+
+`oscc.py` has no variadic functions and no statement expressions, so kernel code
+is written to a restricted C subset. Global state is reached through a fixed
+global block instead of a stack frame.
+
+## Linux lineage
+
+The layout follows upstream Linux deliberately, not decoratively:
+
+- `kernel/arch/oisc/` plays the role of `arch/<arch>` — same layer position as
+  `arch/arm` or `arch/riscv`
+- `setup_arch` reports DRAM and brings up the early console
+- `start_kernel` runs the boot path and park loop
+- `kernel_port/` holds headers and library code adapted from Linux
+  (`kernel.h`, `init.h`, `types.h`, `processor.h`, `delay.c`), kept under
+  GPL-2.0-only to match upstream
+
+SUBLEQ is the *target ISA* of this branch. The branch is the point.
+
+## Status
+
+| milestone | state |
+|---|---|
+| arch skeleton (`setup_arch`, `start_kernel`, early UART) | done |
+| Linux header/lib port (`kernel_port/`) | done |
+| free-list physical page allocator | done |
+| multi-stage boot (BIOS → kernel → module → userspace ELF) | done |
+| bootable ISO 9660 image (El Torito) | done |
+| interrupts / scheduling / drivers | next |
+
+Honest scope: this boots a four-stage chain and runs userspace that performs
+syscalls. It does not yet schedule, handle interrupts, or drive real hardware.
+`arch/oisc` keeps its historical name while the project is `oisk` — same branch.
+
+## Build and run
 
 ```sh
-# 编译内核镜像
 python3 oscc.py -Ikernel/arch/oisc/include kernel/t_boot.c /tmp/kernel.bin
-
-# 在模拟器上启动
 python3 sim.py /tmp/kernel.bin
 
-# 回归测试
-./tests/run_all.sh
+./tests/run_all.sh                 # full regression suite
 
-# 启动链：BIOS -> 内核主体 -> 内核模块 -> 用户态
-python3 ko/build_ko.py            # 产出 core/kernel.bin/elfloader.ko/init + oisk_hd.bin
-python3 tests/ko_e2e_test.py      # 11/11 链路校验
+python3 ko/build_ko.py             # core + kernel.bin + elfloader.ko + init.elf
+python3 tests/ko_e2e_test.py       # 11/11 boot chain tokens
 
-# 打包成可启动 ISO
-python3 ko/build_iso.py           # 产出 oisk.iso（System Area 内嵌启动盘）
-python3 tests/iso_e2e_test.py     # ISO 结构 + 内容 + 整链启动校验
+python3 ko/build_iso.py            # bootable ISO 9660
+python3 tests/iso_e2e_test.py      # ISO structure + full boot
 ```
 
-## 当前状态
+Python 3 only. No external dependencies.
 
-| 里程碑 | 状态 |
-|---|---|
-| 体系结构骨架（setup_arch / start_kernel / 早期串口） | 已完成 |
-| Linux 头文件与基础库移植（`kernel_port/`） | 已完成 |
-| free-list 物理页分配器 | 已完成 |
-| 多级启动链（BIOS → kernel → ko 模块 → 用户态 ELF） | 已完成 |
-| ISO 9660 可启动镜像 | 已完成 |
-| 中断 / 调度 / 驱动 | 后续里程碑 |
+## Compared to other SUBLEQ projects
 
-## 关于目标 ISA
+Most SUBLEQ work targets Forth (eForth on a 16-bit machine, self-hosting
+interpreters) or provides a CPU/interpreter alone. The notable OS-grade effort
+is Dawn OS, which is written in its own high-level Dawn language and
+cross-compiled.
 
-SUBLEQ 是本分支的目标指令集：`mem[b] -= mem[a]; if (mem[b] <= 0) goto c`。
-它是唯一原生指令，其余一切（比较、跳转、调用约定）都由它组合而来。
-这是该架构的实现细节，而非本项目的定位——本项目的定位是**为 Linux 增加一条这样的分支**。
+oisk differs in the boring way: **the OS is written in a C subset and compiled
+by a toolchain in the repo, and there is a Linux-shaped arch port with modules
+and an ELF loader.** If you want to see how far you can push familiar kernel
+structure onto one instruction, that is the experiment here.
 
 ## License
 
-GPL-2.0-only。
-
-本项目包含从 Linux 内核移植/改编的头文件与代码
-（`kernel_port/include/linux/*`、`kernel_port/include/asm/*`、`kernel_port/lib/delay.c` 等），
-这些文件保持 Linux 内核的 GPL-2.0-only 许可。其余自研代码（工具链 oscc/osma/sim、
-内核 arch 等）同样以 GPL-2.0-only 授权，与 Linux 内核许可证保持一致。
-参见 [LICENSE](LICENSE)。
+GPL-2.0-only. Files adapted from the Linux kernel (`kernel_port/`) stay under
+GPL-2.0-only; the rest is licensed the same way to match.
