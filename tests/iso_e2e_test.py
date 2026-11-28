@@ -15,12 +15,16 @@ oisk_hd.bin boot disk), verifies:
 import os
 import struct
 import sys
-sys.path.insert(0, '/opt/oisk')
-sys.path.insert(0, '/opt/oisk/ko')
+_REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
+while not os.path.exists(os.path.join(_REPO_ROOT, 'oscc.py')) and _REPO_ROOT != os.path.dirname(_REPO_ROOT):
+    _REPO_ROOT = os.path.dirname(_REPO_ROOT)
+sys.path.insert(0, _REPO_ROOT)
+sys.path.insert(0, os.path.join(_REPO_ROOT, 'ko'))
 from sim import Sim
 import build_iso
 
-KO = '/opt/oisk/ko'
+
+KO = os.path.join(_REPO_ROOT, 'ko')
 OUT = os.path.join(KO, 'out')
 S = build_iso.SECTOR
 

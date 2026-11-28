@@ -419,7 +419,7 @@ if __name__ == '__main__':
         print('usage: python3 preproc.py file.c [out.i]')
         sys.exit(1)
     src = open(sys.argv[1]).read()
-    out = preprocess(src, sys.argv[1], ['/opt/oisk'])
+    out = preprocess(src, sys.argv[1], [os.path.dirname(os.path.abspath(__file__))])
     if len(sys.argv) >= 3:
         open(sys.argv[2], 'w').write(out + '\n')
     else:

@@ -14,10 +14,15 @@ four-stage boot chain worked:
 import os
 import sys
 
-sys.path.insert(0, '/opt/oisk')
+_REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
+while not os.path.exists(os.path.join(_REPO_ROOT, 'oscc.py')) and _REPO_ROOT != os.path.dirname(_REPO_ROOT):
+    _REPO_ROOT = os.path.dirname(_REPO_ROOT)
+sys.path.insert(0, _REPO_ROOT)
 from sim import Sim
 
-KO = '/opt/oisk/ko'
+
+
+KO = os.path.join(_REPO_ROOT, 'ko')
 CORE = os.path.join(KO, 'out', 'oisk_core.bin')
 DISK = os.path.join(KO, 'out', 'oisk_hd.bin')
 

@@ -14,17 +14,23 @@ Checks performed:
   2. read_current_timer() writes the counter value through a pointer
   3. __delay(0) is a no-op and __delay(n) terminates
 """
+import os
 import sys
 
-sys.path.insert(0, '/opt/oisk')
+_REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
+while not os.path.exists(os.path.join(_REPO_ROOT, 'oscc.py')) and _REPO_ROOT != os.path.dirname(_REPO_ROOT):
+    _REPO_ROOT = os.path.dirname(_REPO_ROOT)
+sys.path.insert(0, _REPO_ROOT)
 from oscc import tokenize, Parser, CodeGen
 from preproc import preprocess
 from osma import Asm
 from sim import Sim
 
-INCLUDE_PATHS = ['/opt/oisk/kernel_port',
-                 '/opt/oisk/kernel_port/include',
-                 '/opt/oisk', '.']
+
+
+INCLUDE_PATHS = [os.path.join(_REPO_ROOT, 'kernel_port'),
+                 os.path.join(_REPO_ROOT, 'kernel_port/include'),
+                 _REPO_ROOT, '.']
 
 CYCLE_VALUE = 4          # what the fake oisc_get_cycles() returns
 
@@ -49,7 +55,7 @@ unsigned long timer_val;
 unsigned long delay_ret;
 ''' % CYCLE_VALUE
 
-    DELAY_C = '#include "/opt/oisk/kernel_port/lib/delay.c"\n'
+    DELAY_C = '#include "%s"\n' % os.path.join(_REPO_ROOT, 'kernel_port/lib/delay.c')
 
     MAIN = '''
 int main(void){
@@ -71,7 +77,7 @@ int main(void){
 
 
 def build(src):
-    pre = preprocess(src, '/opt/oisk/kernel_port/tests/test_delay.c',
+    pre = preprocess(src, os.path.join(_REPO_ROOT, 'kernel_port/tests/test_delay.c'),
                      INCLUDE_PATHS)
     p = Parser(tokenize(pre))
     decls = p.parse()

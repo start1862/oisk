@@ -11,7 +11,10 @@ import os
 import sys
 import tempfile
 
-sys.path.insert(0, '/opt/oisk')
+_REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
+while not os.path.exists(os.path.join(_REPO_ROOT, 'oscc.py')) and _REPO_ROOT != os.path.dirname(_REPO_ROOT):
+    _REPO_ROOT = os.path.dirname(_REPO_ROOT)
+sys.path.insert(0, _REPO_ROOT)
 from preproc import preprocess, PreprocError
 
 

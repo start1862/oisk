@@ -8,13 +8,18 @@ terminates on max_steps; we check s.out bytes for the banner text.
 """
 import os
 import sys
-sys.path.insert(0, '/opt/oisk')
+_REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
+while not os.path.exists(os.path.join(_REPO_ROOT, 'oscc.py')) and _REPO_ROOT != os.path.dirname(_REPO_ROOT):
+    _REPO_ROOT = os.path.dirname(_REPO_ROOT)
+sys.path.insert(0, _REPO_ROOT)
 from oscc import tokenize, Parser, CodeGen
 from osma import Asm
 from sim import Sim
 from preproc import preprocess
 
-KROOT = '/opt/oisk/kernel'
+
+
+KROOT = os.path.join(_REPO_ROOT, 'kernel')
 INCS = [KROOT + '/arch/oisc/include']
 
 def main():

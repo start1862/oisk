@@ -17,7 +17,13 @@ Layout: cells (4 words each) then constant pool then slots, each
 1 word per entry at 4-word alignment.  All symbol resolution produces
 absolute word addresses.
 """
+import os
 import struct
+
+_REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
+while not os.path.exists(os.path.join(_REPO_ROOT, 'oscc.py')) and _REPO_ROOT != os.path.dirname(_REPO_ROOT):
+    _REPO_ROOT = os.path.dirname(_REPO_ROOT)
+
 
 
 class Sym:
@@ -327,7 +333,7 @@ if __name__ == '__main__':
     write_words('/tmp/osma_hello.bin', words)
     print('wrote /tmp/osma_hello.bin, %d words' % len(words))
     import subprocess
-    r = subprocess.run(['python3', '/opt/oisk/sim.py', '/tmp/osma_hello.bin'],
+    r = subprocess.run(['python3', os.path.join(_REPO_ROOT, 'sim.py'), '/tmp/osma_hello.bin'],
                        capture_output=True, text=True)
     print(r.stdout)
     if r.returncode:
